@@ -4,10 +4,11 @@
   "scripts": {
     "start": "node src/index.js",
     "lint": "eslint src/",
-    "test": "node --test src/index.test.js"
+    "test": "node --test"
   },
   "dependencies": {
-    "express": "^4.21.0"
+    "express": "^4.21.0",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "eslint": "^8.57.0"

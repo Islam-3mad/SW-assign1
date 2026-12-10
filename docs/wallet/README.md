@@ -1,61 +1,61 @@
-# PayLink — جزء مهند (Wallet & Ledger) + جزء محمد (Wallet API & Integration Tests)
+# PayLink — Mohand's part (Wallet & Ledger) + Mohamed's part (Wallet API & Integration Tests)
 
-الفولدر ده **مستقل تماماً عن الريبو** (ما اتعدّلش فيه أي ملف). تقدر تشغّله لوحده، ولما تحب تدمجه اتبع "الدمج في الريبو" تحت.
+This folder is **completely independent of the repo** (no file in the repo was modified). You can run it on its own, and when you want to merge it, follow "Integrating into the repo" below.
 
-## المحتويات
+## Contents
 
 ```
-src/wallet/            جزء مهند: WalletService + المخازن (Memory / Postgres) + الأخطاء + الأموال
-src/wallet-api/        جزء محمد: Wallet API (router + handlers + auth + بوابة كارت محاكاة)
-db/wallet-schema.sql   جداول users/wallets/ledger_entries/audit_log + الـindexes + triggers (append-only)
-tests/wallet/          اختبارات الخدمة (نفس الـcontract بيشتغل على Memory وعلى Postgres)
-tests/wallet-api/      اختبارات الـAPI على HTTP حقيقي + اختبارات التكامل مع الخدمة
-docs/CONTRACT.md       الاتفاق مع صابر: دوال الخدمة وأشكال الأخطاء (ده اللي يتسلّم له)
-docs/TEST-MAP.md       كل اختبار مربوط بالـUser Story اللي بيغطيه
+src/wallet/            Mohand's part: WalletService + stores (Memory / Postgres) + errors + money
+src/wallet-api/        Mohamed's part: Wallet API (router + handlers + auth + simulated card gateway)
+db/wallet-schema.sql   Tables users/wallets/ledger_entries/audit_log + indexes + triggers (append-only)
+tests/wallet/          Service tests (the same contract runs on Memory and on Postgres)
+tests/wallet-api/      API tests over real HTTP + integration tests with the service
+docs/CONTRACT.md       Agreement with Sabir: service functions and error shapes (this is what gets handed over)
+docs/TEST-MAP.md       Every test mapped to the User Story it covers
 ```
 
-## تشغيل الاختبارات
+## Running the tests
 
-لا يحتاج أي `npm install` (بيستخدم `node:test` المدمج):
+No `npm install` needed (uses the built-in `node:test`):
 
 ```bash
 node --test
 ```
 
-النتيجة اللي طلعت فعلاً: **82 اختبار — 80 نجحوا، 0 فشلوا، 2 اتخطّوا** (اختبار Postgres واختبار Express بيتخطّوا نفسهم لو `pg` / `express` / `DATABASE_URL` مش موجودين).
+Actual result: **82 tests — 80 passed, 0 failed, 2 skipped** (the Postgres test and the Express test skip themselves if `pg` / `express` / `DATABASE_URL` are not available).
 
-### اختبار Postgres الحقيقي (لازم تعمله قبل التسليم)
+### Real Postgres test (must be done before delivery)
 
 ```bash
-docker compose up -d db          # من جذر الريبو
-npm install pg --no-save         # جوه الفولدر ده
+docker compose up -d db          # from the repo root
+npm install pg --no-save         # inside this folder
 DATABASE_URL=postgres://postgres:postgres@localhost:5433/appdb node --test tests/wallet/wallet-service.pg.test.js
 ```
 
-ده بيطبّق `db/wallet-schema.sql` ويشغّل **نفس** اختبارات الخدمة (بما فيهم التزامن: طلبين 352.50 على 400) على Postgres، ويتأكد إن الـtriggers بتمنع تعديل/حذف الـledger والـaudit.
+This applies `db/wallet-schema.sql` and runs the **same** service tests (including concurrency: two 352.50 requests against 400) on Postgres, and verifies that the triggers prevent updating/deleting the ledger and the audit log.
 
-## الـAPI (جزء محمد)
+## The API (Mohamed's part)
 
-كل الطلبات: `Authorization: Bearer <token>`. المحفظة بتتحدد **من التوكن فقط** (مفيش walletId في الطلب).
+All requests: `Authorization: Bearer <token>`. The wallet is determined **from the token only** (no walletId in the request).
 
-| Method | Path | الوصف |
+| Method | Path | Description |
 |---|---|---|
 | GET | `/balance` | `{ walletId, currency, available, held }` |
-| GET | `/transactions?limit=50&offset=0` | الحركات الأحدث أولاً: `{ walletId, entries[], pagination{limit,offset,total} }` |
-| POST | `/topups` | شحن. هيدر `Idempotency-Key` إجباري. Body: `{ amount, method: "card"\|"agent_cash", cardToken?, customerUserId? }` |
+| GET | `/transactions?limit=50&offset=0` | Transactions, newest first: `{ walletId, entries[], pagination{limit,offset,total} }` |
+| POST | `/topups` | Top-up. The `Idempotency-Key` header is required. Body: `{ amount, method: "card"\|"agent_cash", cardToken?, customerUserId? }` |
 
-الأخطاء دايماً: `{ "error": { "code", "message", "details?" } }` — 400 مدخلات، 401 توكن، 403 صلاحية، 404 مش موجود، 409 تعارض، 413 حجم، 422 كارت مرفوض.
-`POST /topups`: ‏201 لو اتنفذ، 200 + `duplicate:true` لو نفس المفتاح اتبعت تاني (من غير خصم تاني من الكارت). كارت مرفوض = 422 `TOPUP_DECLINED` + السبب والرصيد زي ما هو.
-توكنات الكارت المحاكاة: `tok_declined` / `tok_insufficient` / `tok_expired` بترفض، أي قيمة تانية بتقبل.
+Errors are always: `{ "error": { "code", "message", "details?" } }` — 400 input, 401 token, 403 permission, 404 not found, 409 conflict, 413 size, 422 card declined.
+`POST /topups`: 201 if executed, 200 + `duplicate:true` if the same key is sent again (with no second charge to the card). A declined card = 422 `TOPUP_DECLINED` + the reason, and the balance stays unchanged.
+Simulated card tokens: `tok_declined` / `tok_insufficient` / `tok_expired` are declined, any other value is approved.
 
-## الدمج في الريبو (لسه ما اتعملش — دي الخطوات)
+## Integrating into the repo (not done yet — these are the steps)
 
-1. انسخ `src/wallet/` و`src/wallet-api/` إلى `src/`، و`tests/` إلى جذر الريبو، و`db/wallet-schema.sql` إلى `db/`.
-2. `package.json`: غيّر `"test": "node --test src/index.test.js"` إلى `"test": "node --test"` (عشان يلقط الاختبارات الجديدة، وبيشتغل على Node 20 في الـCI)، وضيف `npm install pg` ثم **اعمل commit لـ`package-lock.json`** (الـCI بيستخدم `npm ci`).
-3. `docker-compose.yml` (خدمة `db`): ضيف  
+1. Copy `src/wallet/` and `src/wallet-api/` into `src/`, `tests/` into the repo root, and `db/wallet-schema.sql` into `db/`.
+2. `package.json`: change `"test": "node --test src/index.test.js"` to `"test": "node --test"` (so it picks up the new tests, and it works on Node 20 in CI), and add `npm install pg`, then **commit `package-lock.json`** (CI uses `npm ci`).
+3. `docker-compose.yml` (`db` service): add  
    `volumes: - ./db/wallet-schema.sql:/docker-entrypoint-initdb.d/10-wallet.sql`  
-   (بيشتغل لما الـvolume يتعمل من الأول؛ لو `pgdata` موجود قديم نفّذ `docker compose down -v` مرة).
-4. في `src/index.js` (مثال توضيحي، مش متجرّب هنا):
+   (it runs when the volume is created from scratch; if an old `pgdata` exists, run `docker compose down -v` once).
+4. In `src/index.js` (illustrative example, not tested here):
    ```js
    const { Pool } = require('pg');
    const { WalletService, PgStore, ensureSystemAccounts } = require('./wallet');
@@ -63,33 +63,33 @@ DATABASE_URL=postgres://postgres:postgres@localhost:5433/appdb node --test tests
 
    const pool = new Pool({ host: process.env.DB_HOST, user: process.env.DB_USER,
      password: process.env.DB_PASSWORD, database: process.env.DB_NAME });
-   const accounts = await ensureSystemAccounts(pool); // داخل دالة async عند الإقلاع
+   const accounts = await ensureSystemAccounts(pool); // inside an async function at startup
    const walletService = new WalletService({ store: new PgStore({ pool }), ...accounts });
    app.use('/wallet', createWalletRouter({ walletService, authenticator, cardGateway: new SimulatedCardGateway() }));
    ```
-   `authenticator` = أي كائن فيه `async verify(token) -> { userId, role } | null` (جاهز `StaticTokenAuthenticator` للتجارب).
-5. ملاحظة: `src/index.test.js` الحالي بيعمل `require('./index')`؛ لو الـrequire بقى يفتح Pool، خلّي فتح الاتصال جوه `if (require.main === module)` عشان الاختبار ما يعلّقش.
+   `authenticator` = any object with `async verify(token) -> { userId, role } | null` (`StaticTokenAuthenticator` is provided for experiments).
+5. Note: the current `src/index.test.js` does `require('./index')`; if the require starts opening a Pool, move the connection opening inside `if (require.main === module)` so the test doesn't hang.
 
-## افتراضات لازم الفريق يوافق عليها
+## Assumptions the team must agree on
 
-- **التسجيل (US-01)** لازم ينادي `walletService.createWallet({ userId })` عشان كل مستخدم يبقى له محفظة. محدش في التوزيع مسؤول عن الـusers/login رسمياً؛ الـschema بيعمل جدول `users` بـ`IF NOT EXISTS` طبق الـER.
-- **الدخول**: توكن Bearer بسيط (Q-22). الـrouter مش مربوط بشكل معين.
-- **سجل الحركات** بيعرض سطور الـledger الخام (الـhold سطرين: خصم من AVAILABLE + إضافة لـHELD) مع الـ`bucket`.
-- **الرسوم والعمولة** بيحسبهم صابر ويبعتهم لـ`capture`؛ مهند بيسجّل بس ويتحقق إن العمولة ≤ الرسوم ≤ المحجوز.
-- **الـIdempotency-Key** في الشحن مفتاحه فريد **لكل محفظة**.
-- `agent_cash` للـAGENT بس، وبيشحن محفظة العميل (`customerUserId`).
-- `INSUFFICIENT_FUNDS` بيرجع 422 (بيظهر للعميل من Payment API عند صابر، مش من Wallet API).
-- لا يوجد FK على `payment_id` / `refund_request_id` لأن جدولي payments وrefund_requests عند صابر؛ يتضافوا لما يتعملوا.
-- الـschema بيضيف عمودين على الـER: `ledger_entries.seq` (ترتيب الإدخال) و`ledger_entries.reference` (مفتاح الشحن).
+- **Registration (US-01)** must call `walletService.createWallet({ userId })` so that every user has a wallet. Nobody in the work split is formally responsible for users/login; the schema creates a `users` table with `IF NOT EXISTS` following the ER diagram.
+- **Login**: a simple Bearer token (Q-22). The router is not tied to any particular scheme.
+- **Transaction history** shows the raw ledger lines (a hold is two lines: a debit from AVAILABLE + a credit to HELD) with the `bucket`.
+- **Fees and commission** are calculated by Sabir and sent to `capture`; Mohand only records them and verifies that commission ≤ fee ≤ held amount.
+- The **Idempotency-Key** for top-ups is unique **per wallet**.
+- `agent_cash` is for AGENT only, and it tops up the customer's wallet (`customerUserId`).
+- `INSUFFICIENT_FUNDS` returns 422 (it is surfaced to the customer from the Payment API at Sabir's side, not from the Wallet API).
+- There is no FK on `payment_id` / `refund_request_id` because the payments and refund_requests tables belong to Sabir; they will be added once those tables exist.
+- The schema adds two columns on top of the ER diagram: `ledger_entries.seq` (insertion order) and `ledger_entries.reference` (top-up key).
 
-## اللي اتحقق منه واللي لسه لأ
+## What was verified and what was not
 
-| | الحالة |
+| | Status |
 |---|---|
-| منطق الخدمة (hold/capture/release/topUp، التكرار، الذرّية، التزامن) | اتجرّب هنا على Memory store (التزامن بيتحاكى بقفل لكل محفظة) |
-| الاختبارات بتكشف الأخطاء فعلاً | اتجرّب: كسرت الكود عمداً 9 مرات وكل مرة فشل اختبار؛ وبدون القفل بيحصل رصيد سالب (negative control) |
-| الـAPI | اتجرّب على HTTP حقيقي (`node:http`) |
-| **PgStore + `wallet-schema.sql` + triggers** | **ما اتشغّلوش** (مفيش Postgres هنا) — اختبار الـPG جاهز، شغّله |
-| **تركيب الـrouter على Express الحقيقي** | **ما اتجرّبش** (مفيش express هنا) — الاختبار موجود وبيشتغل أوتوماتيك في الريبو |
-| **ESLint** | ما اتشغّلش (مش متاح)؛ عملت فحص بديل لقاعدة `semi` والمتغيرات غير المستخدمة، نضيف |
-| Docker / GitHub Actions | ما اتجرّبوش |
+| Service logic (hold/capture/release/topUp, duplicates, atomicity, concurrency) | Tested here on the Memory store (concurrency is simulated with a per-wallet lock) |
+| The tests actually catch bugs | Tested: I deliberately broke the code 9 times and a test failed each time; and without the lock the balance goes negative (negative control) |
+| The API | Tested over real HTTP (`node:http`) |
+| **PgStore + `wallet-schema.sql` + triggers** | **Not run** (no Postgres here) — the PG test is ready, run it |
+| **Mounting the router on real Express** | **Not tested** (no express here) — the test exists and runs automatically in the repo |
+| **ESLint** | Not run (not available); I did a substitute check for the `semi` rule and unused variables, clean |
+| Docker / GitHub Actions | Not tested |

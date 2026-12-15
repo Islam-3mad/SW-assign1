@@ -17,7 +17,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -25,8 +26,22 @@ jobs:
       - name: Run Linter
         run: npm run lint
 
-      - name: Run Tests
-        run: npm test
+      - name: Run Tests with coverage (fails below 70% line coverage)
+        run: npm run test:coverage
+
+      - name: Validate compose file
+        run: docker compose config -q
 
       - name: Build Docker Image
-        run: docker build -t empty-app:ci .
+        run: docker build -t paylink-app:latest .
+
+  # Runs only on main, on a self-hosted runner (the team laptop), and only when the repository
+  # variable DEPLOY_ENABLED is 'true', so the pipeline stays green where no runner exists.
+  deploy-local:
+    needs: build-lint-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy full stack (with health check and automatic rollback)
+        run: scripts/deploy.sh

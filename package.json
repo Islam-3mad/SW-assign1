@@ -3,14 +3,23 @@
   "version": "1.0.0",
   "scripts": {
     "start": "node src/index.js",
-    "lint": "eslint src/",
-    "test": "node --test"
+    "lint": "eslint src/ mocks/",
+    "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-lines=70",
+    "worker": "node src/worker.js",
+    "mock:electroco": "node mocks/run.js electroco",
+    "mock:aquaco": "node mocks/run.js aquaco",
+    "mock:topupnet": "node mocks/run.js topupnet"
   },
   "dependencies": {
     "express": "^4.21.0",
+    "ioredis": "^6.2.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {
     "eslint": "^8.57.0"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

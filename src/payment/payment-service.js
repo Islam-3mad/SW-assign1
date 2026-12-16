@@ -35,6 +35,7 @@ class PaymentService {
     }
 
     const quote = this.fees.calculate({ billerCode, amount: formatCents(amountCents), at: this.clock() });
+    const limitReason = await this._checkLimits(customerId, quote.amount);
     const created = await this.store.create({
       id: this.idGenerator(),
       idempotencyKey,
@@ -53,7 +54,17 @@ class PaymentService {
     }
     const payment = created.payment;
 
-    await this.wallet.hold({ walletId: payment.walletId, paymentId: payment.id, amount: quote.total });
+    if (limitReason) {
+      return this._reject(payment.id, limitReason);
+    }
+    try {
+      await this.wallet.hold({ walletId: payment.walletId, paymentId: payment.id, amount: quote.total });
+    } catch (err) {
+      if (err.code === 'INSUFFICIENT_FUNDS') {
+        return this._reject(payment.id, 'INSUFFICIENT_FUNDS');
+      }
+      throw err;
+    }
     await this._move(payment.id, 'INITIATED', 'FUNDS_HELD', 'funds held');
     await this._move(payment.id, 'FUNDS_HELD', 'SENT_TO_BILLER', 'sent to biller');
 
@@ -106,6 +117,26 @@ class PaymentService {
     }
   }
 
+  async _checkLimits(customerId, amount) {
+    const day = this.clock().toISOString().slice(0, 10);
+    const spentToday = await this.store.sumSpentToday(customerId, day);
+    try {
+      this.limits.check({ amount, level: await this.levelOf(customerId), spentToday });
+      return null;
+    } catch (err) {
+      if (['BELOW_MINIMUM', 'ABOVE_MAXIMUM', 'DAILY_LIMIT_EXCEEDED'].includes(err.code)) {
+        return err.code;
+      }
+      throw err;
+    }
+  }
+
+  async _reject(id, reason) {
+    stateOf('INITIATED').transitionTo('REJECTED');
+    await this.store.transition(id, 'INITIATED', 'REJECTED', reason, { reason });
+    return this._view(await this.store.findById(id), false);
+  }
+
   async _move(id, from, to, reason) {
     stateOf(from).transitionTo(to);
     const r = await this.store.transition(id, from, to, reason);
@@ -119,6 +150,7 @@ class PaymentService {
       amount: payment.amount,
       fee: payment.fee,
       total: formatCents(toCents(payment.amount) + toCents(payment.fee)),
+      reason: payment.reason || null,
       duplicate
     };
   }

@@ -82,7 +82,34 @@ class PaymentService {
     if (result.status === 'SUCCESS') {
       return this._complete(payment, source);
     }
+    if (result.status === 'FAILED') {
+      return this._fail(payment, result, source);
+    }
     throw new Error(`Biller status ${result.status} is not implemented yet`);
+  }
+
+  async _fail(payment, result, source) {
+    if (payment.state === 'FAILED' || payment.state === 'REFUNDED') {
+      return;
+    }
+    const reason = result.reason || 'BILLER_REFUSED';
+    const changed = await this._move(payment.id, payment.state, 'FAILED', `biller refused (${source}): ${reason}`, { reason });
+    if (!changed) {
+      return;
+    }
+    await this.wallet.release({ walletId: payment.walletId, paymentId: payment.id, reason });
+    await this._move(payment.id, 'FAILED', 'REFUNDED', 'hold released');
+    await this.bus.publish({
+      type: 'PaymentFailed',
+      data: {
+        paymentRef: payment.id,
+        customerId: payment.customerId,
+        biller: payment.biller,
+        amount: payment.amount,
+        reason,
+        occurredAt: this.clock().toISOString()
+      }
+    });
   }
 
   async _complete(payment, source) {
@@ -137,9 +164,9 @@ class PaymentService {
     return this._view(await this.store.findById(id), false);
   }
 
-  async _move(id, from, to, reason) {
+  async _move(id, from, to, reason, extra = {}) {
     stateOf(from).transitionTo(to);
-    const r = await this.store.transition(id, from, to, reason);
+    const r = await this.store.transition(id, from, to, reason, extra);
     return r.changed;
   }
 

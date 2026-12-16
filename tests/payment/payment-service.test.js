@@ -223,3 +223,58 @@ test('HARD CASE 4: two simultaneous payments, balance covers one: one Completed,
   assert.equal(balance.available, '47.50');
   assert.equal(balance.held, '0.00');
 });
+test('HARD CASE 3: AquaCo refuses with a code -> FAILED then REFUNDED, hold released, clear reason', async () => {
+  const ctx = await setup({ billerResult: { status: 'FAILED', reason: 'BILLER_REFUSED', errorCode: 'E42' } });
+  const r = await ctx.service.pay(request(ctx.customerId, { billerCode: 'AquaCo', fields: { accountNumber: '777' } }));
+  assert.equal(r.state, 'REFUNDED');
+  assert.equal(r.reason, 'BILLER_REFUSED');
+  const balance = await ctx.wallet.getBalance(ctx.walletId);
+  assert.equal(balance.available, '400.00');
+  assert.equal(balance.held, '0.00');
+  assert.equal((await ctx.wallet.getBalance(ctx.payLinkWalletId)).available, '0.00');
+});
+
+test('a refused payment goes through SENT_TO_BILLER -> FAILED -> REFUNDED in the history', async () => {
+  const ctx = await setup({ billerResult: { status: 'FAILED', reason: 'BILLER_REFUSED' } });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  const history = await ctx.store.getHistory(r.paymentId);
+  assert.deepEqual(
+    history.map((h) => h.to),
+    ['INITIATED', 'FUNDS_HELD', 'SENT_TO_BILLER', 'FAILED', 'REFUNDED']
+  );
+});
+
+test('PaymentFailed is published once with the reason and amount, and PaymentCompleted is not', async () => {
+  const ctx = await setup({ billerResult: { status: 'FAILED', reason: 'AMOUNT_EXCEEDS_BILL' } });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  assert.equal(ctx.bus.events.length, 1);
+  assert.equal(ctx.bus.events[0].type, 'PaymentFailed');
+  assert.equal(ctx.bus.events[0].data.paymentRef, r.paymentId);
+  assert.equal(ctx.bus.events[0].data.customerId, ctx.customerId);
+  assert.equal(ctx.bus.events[0].data.biller, 'ElectroCo');
+  assert.equal(ctx.bus.events[0].data.amount, '350.00');
+  assert.equal(ctx.bus.events[0].data.reason, 'AMOUNT_EXCEEDS_BILL');
+});
+
+test('a failed payment is idempotent: the same request returns the same refunded result', async () => {
+  const ctx = await setup({ billerResult: { status: 'FAILED', reason: 'BILLER_REFUSED' } });
+  const first = await ctx.service.pay(request(ctx.customerId));
+  const second = await ctx.service.pay(request(ctx.customerId));
+  assert.equal(second.duplicate, true);
+  assert.equal(second.paymentId, first.paymentId);
+  assert.equal(second.state, 'REFUNDED');
+  assert.equal(ctx.billers.calls.length, 1);
+  assert.equal(ctx.bus.events.length, 1);
+});
+
+test('the same FAILED result arriving again changes nothing: no second release, no second event', async () => {
+  const ctx = await setup({ billerResult: { status: 'FAILED', reason: 'BILLER_REFUSED' } });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  await ctx.service.applyBillerResult(r.paymentId, { status: 'FAILED', reason: 'BILLER_REFUSED' }, 'callback');
+  await ctx.service.applyBillerResult(r.paymentId, { status: 'FAILED', reason: 'BILLER_REFUSED' }, 'requery');
+  assert.equal(ctx.bus.events.length, 1);
+  const balance = await ctx.wallet.getBalance(ctx.walletId);
+  assert.equal(balance.available, '400.00');
+  assert.equal(balance.held, '0.00');
+  assert.equal((await ctx.store.findById(r.paymentId)).state, 'REFUNDED');
+});

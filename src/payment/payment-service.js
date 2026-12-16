@@ -6,7 +6,7 @@ const { toCents, toPositiveCents, formatCents } = require('../wallet/money');
 const { stateOf } = require('./payment-state');
 
 class PaymentService {
-  constructor({ wallet, store, fees, limits, billers, bus, levelOf, clock, idGenerator }) {
+  constructor({ wallet, store, fees, limits, billers, bus, levelOf, billerTimeoutMs, clock, idGenerator }) {
     this.wallet = wallet;
     this.store = store;
     this.fees = fees;
@@ -14,6 +14,8 @@ class PaymentService {
     this.billers = billers;
     this.bus = bus;
     this.levelOf = levelOf;
+    this.billerTimeoutMs = billerTimeoutMs || 10000;
+    this.billerTimeoutMs = billerTimeoutMs || 10000;
     this.clock = clock || (() => new Date());
     this.idGenerator = idGenerator || (() => crypto.randomUUID());
   }
@@ -85,7 +87,35 @@ class PaymentService {
     if (result.status === 'FAILED') {
       return this._fail(payment, result, source);
     }
-    throw new Error(`Biller status ${result.status} is not implemented yet`);
+    if (result.status === 'UNKNOWN') {
+      return this._markUnknown(payment, result, source);
+    }
+    if (result.status === 'PENDING') {
+      return;
+    }
+    throw new WalletError('INVALID_BILLER_RESULT', `Unsupported biller status: ${result.status}`, { status: result.status });
+  }
+
+  async _markUnknown(payment, result, source) {
+    if (payment.state !== 'SENT_TO_BILLER') {
+      return;
+    }
+    const changed = await this._move(
+      payment.id, 'SENT_TO_BILLER', 'UNKNOWN', `no final answer (${source}): ${result.reason || 'UNKNOWN'}`
+    );
+    if (!changed) {
+      return;
+    }
+    await this.bus.publish({
+      type: 'PaymentUnknown',
+      data: {
+        paymentRef: payment.id,
+        customerId: payment.customerId,
+        biller: payment.biller,
+        amount: payment.amount,
+        occurredAt: this.clock().toISOString()
+      }
+    });
   }
 
   async _fail(payment, result, source) {
@@ -113,15 +143,18 @@ class PaymentService {
   }
 
   async _complete(payment, source) {
-    await this.wallet.capture({
-      walletId: payment.walletId,
-      paymentId: payment.id,
-      feeAmount: payment.fee,
-      commissionAmount: payment.commission,
-      agentWalletId: payment.agentWalletId || undefined
-    });
+    if (payment.state === 'COMPLETED' || payment.state === 'REFUNDED' || payment.state === 'FAILED') {
+      return;
+    }
     const changed = await this._move(payment.id, payment.state, 'COMPLETED', `biller confirmed (${source})`);
     if (changed) {
+      await this.wallet.capture({
+        walletId: payment.walletId,
+        paymentId: payment.id,
+        feeAmount: payment.fee,
+        commissionAmount: payment.commission,
+        agentWalletId: payment.agentWalletId || undefined
+      });
       await this.bus.publish({
         type: 'PaymentCompleted',
         data: {
@@ -136,11 +169,17 @@ class PaymentService {
   }
 
   async _callBiller(payment, fields) {
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ status: 'UNKNOWN', reason: 'TIMEOUT' }), this.billerTimeoutMs);
+    });
     try {
       const adapter = this.billers.get(payment.biller.toLowerCase());
-      return await adapter.pay(payment.id, toCents(payment.amount), fields);
+      return await Promise.race([adapter.pay(payment.id, toCents(payment.amount), fields), timeout]);
     } catch (err) {
       return { status: 'UNKNOWN', reason: 'ADAPTER_ERROR' };
+    } finally {
+      clearTimeout(timer);
     }
   }
 

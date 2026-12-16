@@ -156,3 +156,70 @@ test('an invalid amount is refused with INVALID_AMOUNT before anything is stored
   );
   assert.equal((await ctx.store.listAll()).length, 0);
 });
+test('amount below the minimum is stored as REJECTED with reason BELOW_MINIMUM, no hold', async () => {
+  const ctx = await setup();
+  const r = await ctx.service.pay(request(ctx.customerId, { amount: '4.99' }));
+  assert.equal(r.state, 'REJECTED');
+  assert.equal(r.reason, 'BELOW_MINIMUM');
+  assert.equal(ctx.billers.calls.length, 0);
+  assert.equal((await ctx.wallet.getBalance(ctx.walletId)).available, '400.00');
+});
+
+test('amount above the maximum is REJECTED with reason ABOVE_MAXIMUM', async () => {
+  const ctx = await setup({ balance: '20000.00' });
+  const r = await ctx.service.pay(request(ctx.customerId, { amount: '10000.01' }));
+  assert.equal(r.state, 'REJECTED');
+  assert.equal(r.reason, 'ABOVE_MAXIMUM');
+});
+
+test('basic account over the 5000.00 daily limit is REJECTED with DAILY_LIMIT_EXCEEDED', async () => {
+  const ctx = await setup({ balance: '20000.00' });
+  const a = await ctx.service.pay(request(ctx.customerId, { amount: '4000.00', idempotencyKey: 'k-a' }));
+  assert.equal(a.state, 'COMPLETED');
+  const b = await ctx.service.pay(request(ctx.customerId, { amount: '1000.01', idempotencyKey: 'k-b' }));
+  assert.equal(b.state, 'REJECTED');
+  assert.equal(b.reason, 'DAILY_LIMIT_EXCEEDED');
+  assert.equal(ctx.billers.calls.length, 1);
+});
+
+test('insufficient funds: REJECTED with INSUFFICIENT_FUNDS, balance unchanged, biller not called', async () => {
+  const ctx = await setup({ balance: '100.00' });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  assert.equal(r.state, 'REJECTED');
+  assert.equal(r.reason, 'INSUFFICIENT_FUNDS');
+  assert.equal(ctx.billers.calls.length, 0);
+  const balance = await ctx.wallet.getBalance(ctx.walletId);
+  assert.equal(balance.available, '100.00');
+  assert.equal(balance.held, '0.00');
+});
+
+test('a rejected payment is idempotent: the same request returns the same rejection and reason', async () => {
+  const ctx = await setup({ balance: '100.00' });
+  const first = await ctx.service.pay(request(ctx.customerId));
+  const second = await ctx.service.pay(request(ctx.customerId));
+  assert.equal(second.duplicate, true);
+  assert.equal(second.paymentId, first.paymentId);
+  assert.equal(second.state, 'REJECTED');
+  assert.equal(second.reason, 'INSUFFICIENT_FUNDS');
+});
+
+test('a rejected payment goes INITIATED -> REJECTED in the history', async () => {
+  const ctx = await setup({ balance: '100.00' });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  const history = await ctx.store.getHistory(r.paymentId);
+  assert.deepEqual(history.map((h) => h.to), ['INITIATED', 'REJECTED']);
+});
+
+test('HARD CASE 4: two simultaneous payments, balance covers one: one Completed, one Rejected, never negative', async () => {
+  const ctx = await setup({ balance: '400.00' });
+  const [a, b] = await Promise.all([
+    ctx.service.pay(request(ctx.customerId, { idempotencyKey: 'race-a' })),
+    ctx.service.pay(request(ctx.customerId, { idempotencyKey: 'race-b' }))
+  ]);
+  const states = [a.state, b.state].sort();
+  assert.deepEqual(states, ['COMPLETED', 'REJECTED']);
+  assert.equal(ctx.billers.calls.length, 1);
+  const balance = await ctx.wallet.getBalance(ctx.walletId);
+  assert.equal(balance.available, '47.50');
+  assert.equal(balance.held, '0.00');
+});

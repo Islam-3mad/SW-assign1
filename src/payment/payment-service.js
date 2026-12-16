@@ -1,0 +1,127 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const { WalletError } = require('../wallet/errors');
+const { toCents, toPositiveCents, formatCents } = require('../wallet/money');
+const { stateOf } = require('./payment-state');
+
+class PaymentService {
+  constructor({ wallet, store, fees, limits, billers, bus, levelOf, clock, idGenerator }) {
+    this.wallet = wallet;
+    this.store = store;
+    this.fees = fees;
+    this.limits = limits;
+    this.billers = billers;
+    this.bus = bus;
+    this.levelOf = levelOf;
+    this.clock = clock || (() => new Date());
+    this.idGenerator = idGenerator || (() => crypto.randomUUID());
+  }
+
+  async pay({ customerId, billerCode, fields, amount, idempotencyKey }) {
+    const amountCents = toPositiveCents(amount);
+    if (typeof idempotencyKey !== 'string' || idempotencyKey.length === 0) {
+      throw new WalletError('INVALID_IDEMPOTENCY_KEY', 'idempotencyKey is required');
+    }
+
+    const existing = await this.store.findByIdempotency(customerId, idempotencyKey);
+    if (existing) {
+      return this._view(existing, true);
+    }
+
+    const customerWallet = await this.wallet.getWalletByUserId(customerId);
+    if (!customerWallet) {
+      throw new WalletError('WALLET_NOT_FOUND', 'Customer has no wallet', { customerId });
+    }
+
+    const quote = this.fees.calculate({ billerCode, amount: formatCents(amountCents), at: this.clock() });
+    const created = await this.store.create({
+      id: this.idGenerator(),
+      idempotencyKey,
+      customerId,
+      walletId: customerWallet.id,
+      biller: billerCode,
+      amount: quote.amount,
+      fee: quote.fee,
+      commission: quote.commission,
+      agentWalletId: null,
+      state: 'INITIATED',
+      createdAt: this.clock()
+    });
+    if (!created.created) {
+      return this._view(created.payment, true);
+    }
+    const payment = created.payment;
+
+    await this.wallet.hold({ walletId: payment.walletId, paymentId: payment.id, amount: quote.total });
+    await this._move(payment.id, 'INITIATED', 'FUNDS_HELD', 'funds held');
+    await this._move(payment.id, 'FUNDS_HELD', 'SENT_TO_BILLER', 'sent to biller');
+
+    const result = await this._callBiller(payment, fields);
+    await this.applyBillerResult(payment.id, result, 'live');
+
+    return this._view(await this.store.findById(payment.id), false);
+  }
+
+  async applyBillerResult(paymentRef, result, source) {
+    const payment = await this.store.findById(paymentRef);
+    if (!payment) {
+      throw new WalletError('PAYMENT_NOT_FOUND', 'Payment not found', { paymentRef });
+    }
+    if (result.status === 'SUCCESS') {
+      return this._complete(payment, source);
+    }
+    throw new Error(`Biller status ${result.status} is not implemented yet`);
+  }
+
+  async _complete(payment, source) {
+    await this.wallet.capture({
+      walletId: payment.walletId,
+      paymentId: payment.id,
+      feeAmount: payment.fee,
+      commissionAmount: payment.commission,
+      agentWalletId: payment.agentWalletId || undefined
+    });
+    const changed = await this._move(payment.id, payment.state, 'COMPLETED', `biller confirmed (${source})`);
+    if (changed) {
+      await this.bus.publish({
+        type: 'PaymentCompleted',
+        data: {
+          paymentRef: payment.id,
+          customerId: payment.customerId,
+          biller: payment.biller,
+          amount: payment.amount,
+          occurredAt: this.clock().toISOString()
+        }
+      });
+    }
+  }
+
+  async _callBiller(payment, fields) {
+    try {
+      const adapter = this.billers.get(payment.biller.toLowerCase());
+      return await adapter.pay(payment.id, toCents(payment.amount), fields);
+    } catch (err) {
+      return { status: 'UNKNOWN', reason: 'ADAPTER_ERROR' };
+    }
+  }
+
+  async _move(id, from, to, reason) {
+    stateOf(from).transitionTo(to);
+    const r = await this.store.transition(id, from, to, reason);
+    return r.changed;
+  }
+
+  _view(payment, duplicate) {
+    return {
+      paymentId: payment.id,
+      state: payment.state,
+      amount: payment.amount,
+      fee: payment.fee,
+      total: formatCents(toCents(payment.amount) + toCents(payment.fee)),
+      duplicate
+    };
+  }
+}
+
+module.exports = { PaymentService };

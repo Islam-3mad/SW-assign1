@@ -25,13 +25,19 @@ const limitsConfig = {
   dailyLimit: { BASIC: '5000.00', VERIFIED: '30000.00' }
 };
 
-function fakeBiller(result = { status: 'SUCCESS' }) {
+function fakeBiller(result = { status: 'SUCCESS' }, { delayMs = 0, throws = false } = {}) {
   const calls = [];
   return {
     calls,
     get: () => ({
       pay: async (paymentRef, amountCents, fields) => {
         calls.push({ paymentRef, amountCents, fields });
+        if (throws) {
+          throw new Error('adapter crashed');
+        }
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
         return result;
       }
     })
@@ -43,7 +49,7 @@ function fakeBus() {
   return { events, publish: async (event) => { events.push(event); } };
 }
 
-async function setup({ balance = '400.00', billerResult } = {}) {
+async function setup({ balance = '400.00', billerResult, billerDelayMs = 0, billerThrows = false, timeoutMs } = {}) {
   const walletStore = new MemoryStore();
   const payLink = await walletStore.createWallet({
     id: crypto.randomUUID(), userId: crypto.randomUUID(), currency: 'EGP'
@@ -56,7 +62,7 @@ async function setup({ balance = '400.00', billerResult } = {}) {
   await wallet.topUp({ walletId, amount: balance, reference: 'seed-1' });
 
   const store = new MemoryPaymentStore();
-  const billers = fakeBiller(billerResult);
+  const billers = fakeBiller(billerResult, { delayMs: billerDelayMs, throws: billerThrows });
   const bus = fakeBus();
   const service = new PaymentService({
     wallet,
@@ -65,7 +71,8 @@ async function setup({ balance = '400.00', billerResult } = {}) {
     limits: new LimitsChecker(limitsConfig),
     billers,
     bus,
-    levelOf: async () => 'BASIC'
+    levelOf: async () => 'BASIC',
+    billerTimeoutMs: timeoutMs
   });
   return { service, wallet, store, billers, bus, customerId, walletId, payLinkWalletId: payLink.id };
 }
@@ -277,4 +284,97 @@ test('the same FAILED result arriving again changes nothing: no second release, 
   assert.equal(balance.available, '400.00');
   assert.equal(balance.held, '0.00');
   assert.equal((await ctx.store.findById(r.paymentId)).state, 'REFUNDED');
+});
+test('HARD CASE 2: biller slower than the timeout -> UNKNOWN, money stays held, customer told it is processing', async () => {
+  const ctx = await setup({ billerDelayMs: 300, timeoutMs: 50 });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  assert.equal(r.state, 'UNKNOWN');
+  const balance = await ctx.wallet.getBalance(ctx.walletId);
+  assert.equal(balance.available, '47.50');
+  assert.equal(balance.held, '352.50');
+});
+
+test('an UNKNOWN payment is never refunded: no release, no PaymentFailed', async () => {
+  const ctx = await setup({ billerResult: { status: 'UNKNOWN', reason: 'TIMEOUT' } });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  assert.equal(r.state, 'UNKNOWN');
+  assert.equal((await ctx.wallet.getBalance(ctx.walletId)).held, '352.50');
+  assert.equal(ctx.bus.events.some((e) => e.type === 'PaymentFailed'), false);
+});
+
+test('PaymentUnknown is published once, and a repeated UNKNOWN result does not publish again', async () => {
+  const ctx = await setup({ billerResult: { status: 'UNKNOWN', reason: 'TIMEOUT' } });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  await ctx.service.applyBillerResult(r.paymentId, { status: 'UNKNOWN' }, 'requery');
+  assert.equal(ctx.bus.events.length, 1);
+  assert.equal(ctx.bus.events[0].type, 'PaymentUnknown');
+  assert.equal(ctx.bus.events[0].data.paymentRef, r.paymentId);
+  assert.equal(ctx.bus.events[0].data.amount, '350.00');
+});
+
+test('an adapter that throws is treated as UNKNOWN, never as a refusal', async () => {
+  const ctx = await setup({ billerThrows: true });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  assert.equal(r.state, 'UNKNOWN');
+  assert.equal((await ctx.wallet.getBalance(ctx.walletId)).held, '352.50');
+});
+
+test('UNKNOWN then a late SUCCESS (requery): payment completes once, hold is captured', async () => {
+  const ctx = await setup({ billerResult: { status: 'UNKNOWN' } });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  await ctx.service.applyBillerResult(r.paymentId, { status: 'SUCCESS' }, 'requery');
+  await ctx.service.applyBillerResult(r.paymentId, { status: 'SUCCESS' }, 'reconciliation');
+  assert.equal((await ctx.store.findById(r.paymentId)).state, 'COMPLETED');
+  const balance = await ctx.wallet.getBalance(ctx.walletId);
+  assert.equal(balance.available, '47.50');
+  assert.equal(balance.held, '0.00');
+  assert.equal(ctx.bus.events.filter((e) => e.type === 'PaymentCompleted').length, 1);
+});
+
+test('UNKNOWN then a late FAILED: refunded once, PaymentFailed published once', async () => {
+  const ctx = await setup({ billerResult: { status: 'UNKNOWN' } });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  await ctx.service.applyBillerResult(r.paymentId, { status: 'FAILED', reason: 'NOT_FOUND_AT_BILLER' }, 'reconciliation');
+  assert.equal((await ctx.store.findById(r.paymentId)).state, 'REFUNDED');
+  assert.equal((await ctx.wallet.getBalance(ctx.walletId)).available, '400.00');
+  assert.equal(ctx.bus.events.filter((e) => e.type === 'PaymentFailed').length, 1);
+});
+
+test('PENDING (TopUpNet accepted): stays SENT_TO_BILLER, money held, no event yet', async () => {
+  const ctx = await setup({ billerResult: { status: 'PENDING' } });
+  const r = await ctx.service.pay(request(ctx.customerId, { billerCode: 'TopUpNet', fields: { phone: '01000000000' }, amount: '100.00' }));
+  assert.equal(r.state, 'SENT_TO_BILLER');
+  assert.equal(ctx.bus.events.length, 0);
+  assert.equal((await ctx.wallet.getBalance(ctx.walletId)).held, '101.50');
+});
+
+test('HARD CASE 6: TopUpNet callback "success" twice -> completes once, the second is ignored', async () => {
+  const ctx = await setup({ billerResult: { status: 'PENDING' } });
+  const r = await ctx.service.pay(request(ctx.customerId, { billerCode: 'TopUpNet', fields: { phone: '01000000000' }, amount: '100.00' }));
+  await ctx.service.applyBillerResult(r.paymentId, { status: 'SUCCESS' }, 'callback');
+  await ctx.service.applyBillerResult(r.paymentId, { status: 'SUCCESS' }, 'callback');
+  assert.equal((await ctx.store.findById(r.paymentId)).state, 'COMPLETED');
+  assert.equal(ctx.bus.events.filter((e) => e.type === 'PaymentCompleted').length, 1);
+  const balance = await ctx.wallet.getBalance(ctx.walletId);
+  assert.equal(balance.available, '298.50');
+  assert.equal(balance.held, '0.00');
+  assert.equal((await ctx.wallet.getBalance(ctx.payLinkWalletId)).available, '1.50');
+});
+
+test('conflicting results at the same moment (SUCCESS and FAILED): exactly one wins, money consistent', async () => {
+  const ctx = await setup({ billerResult: { status: 'UNKNOWN' } });
+  const r = await ctx.service.pay(request(ctx.customerId));
+  await Promise.allSettled([
+    ctx.service.applyBillerResult(r.paymentId, { status: 'SUCCESS' }, 'callback'),
+    ctx.service.applyBillerResult(r.paymentId, { status: 'FAILED', reason: 'BILLER_REFUSED' }, 'reconciliation')
+  ]);
+  const state = (await ctx.store.findById(r.paymentId)).state;
+  const balance = await ctx.wallet.getBalance(ctx.walletId);
+  assert.equal(balance.held, '0.00');
+  if (state === 'COMPLETED') {
+    assert.equal(balance.available, '47.50');
+  } else {
+    assert.equal(state, 'REFUNDED');
+    assert.equal(balance.available, '400.00');
+  }
 });

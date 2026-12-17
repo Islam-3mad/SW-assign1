@@ -59,6 +59,13 @@ class MemoryPaymentStore {
     return [...this.payments.values()].filter((p) => p.state === state).map((p) => ({ ...p }));
   }
 
+  async listByBillerAndDay(biller, day) {
+    return [...this.payments.values()]
+      .filter((p) => p.biller.toLowerCase() === String(biller).toLowerCase()
+        && new Date(p.createdAt).toISOString().slice(0, 10) === day)
+      .map((p) => ({ ...p }));
+  }
+
   async listAll() {
     return [...this.payments.values()].map((p) => ({ ...p }));
   }

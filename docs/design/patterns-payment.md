@@ -65,3 +65,10 @@ stateDiagram-v2
 |---|---|---|
 | Strategy | `src/payment/fees.js`, `src/payment/rules.json` | Fee rule varies by biller |
 | State | `src/payment/payment-state.js` | Only allowed life-cycle moves |
+## 3. Known limitations
+- **Pending biller callbacks without re-query:** `TopUpNet` payments that stay `PENDING` without a callback remain in `SENT_TO_BILLER` because no scheduled or active re-query job polls the biller yet.
+- **Concurrent daily-limit race condition:** Two concurrent payment requests for the same customer can pass the daily-limit check before either commits its spend.
+- **Unverified live PostgreSQL execution:** `pg-store.js` and `db/payment-schema.sql` have not been executed against a live PostgreSQL instance yet.
+- **Biller fee configuration mapping:** `rules.json` maps `electroco` and `aquaco` to a fixed `2.50` fee, `topupnet` to `1.5%` (150 bps) with a `1.00` minimum, and `netco` to tiered `2.00` up to `200.00` and `4.00` above; any further biller/internet adapter updates must stay aligned with `rules.json`.
+- **State transition order relative to wallet capture:** Payment state transitions to `COMPLETED` before `wallet.capture` finishes, while a duplicate/replayed biller outcome completes the capture.
+- **Completed-payment refund (`FR-27`) not implemented:** Refunding a `COMPLETED` payment is not implemented yet and requires a `reverse` operation from the wallet (`Mohanad`).

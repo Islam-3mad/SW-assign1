@@ -76,6 +76,32 @@ class PaymentService {
     return this._view(await this.store.findById(payment.id), false);
   }
 
+  async inquire({ billerCode, fields }) {
+    let result;
+    try {
+      result = await this.billers.get(String(billerCode).toLowerCase()).inquire(fields);
+    } catch (err) {
+      result = { status: 'UNKNOWN' };
+    }
+    if (!result || result.status !== 'SUCCESS') {
+      throw new WalletError('BILLER_UNAVAILABLE', 'The bill could not be fetched from the biller now', { billerCode });
+    }
+    const quote = this.fees.calculate({ billerCode, amount: formatCents(result.amountCents), at: this.clock() });
+    return { billerCode, amount: quote.amount, fee: quote.fee, total: quote.total };
+  }
+
+  async getPayment(customerId, id) {
+    const payment = await this.store.findById(id);
+    if (!payment || payment.customerId !== customerId) {
+      throw new WalletError('PAYMENT_NOT_FOUND', 'Payment not found', { paymentId: id });
+    }
+    const history = await this.store.getHistory(id);
+    return {
+      ...this._view(payment, false),
+      history: history.map((h) => ({ from: h.from, to: h.to, reason: h.reason, at: new Date(h.at).toISOString() }))
+    };
+  }
+
   async applyBillerResult(paymentRef, result, source) {
     const payment = await this.store.findById(paymentRef);
     if (!payment) {

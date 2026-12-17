@@ -1,8 +1,9 @@
 {
   "fees": {
     "electroco": { "type": "FIXED", "fee": "2.50" },
-    "aquaco": { "type": "PERCENT", "basisPoints": 150, "min": "1.00" },
-    "topupnet": { "type": "TIERED", "tiers": [{ "upTo": "200.00", "fee": "2.00" }], "above": "4.00" }
+    "aquaco": { "type": "FIXED", "fee": "2.50" },
+    "topupnet": { "type": "PERCENT", "basisPoints": 150, "min": "1.00" },
+    "netco": { "type": "TIERED", "tiers": [{ "upTo": "200.00", "fee": "2.00" }], "above": "4.00" }
   },
   "agentCommissionPercent": 40,
   "promotion": null,

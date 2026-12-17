@@ -43,8 +43,14 @@ function createPaymentHandlers({ paymentService }) {
       }
       const checked = requireObject(body);
       const { billerCode, fields } = requireBiller(checked);
+      const isAgent = user.role === 'AGENT';
+      if (isAgent && (typeof checked.customerId !== 'string' || checked.customerId.length === 0)) {
+        throw new ApiError(400, 'INVALID_BODY', 'customerId is required when an agent pays for a customer');
+      }
       const result = await paymentService.pay({
-        customerId: user.userId, billerCode, fields, amount: checked.amount, idempotencyKey: key
+        customerId: isAgent ? checked.customerId : user.userId,
+        agentId: isAgent ? user.userId : undefined,
+        billerCode, fields, amount: checked.amount, idempotencyKey: key
       });
       return { status: STATUS_BY_STATE[result.state] || 200, body: result };
     },

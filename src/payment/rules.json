@@ -1,0 +1,14 @@
+{
+  "fees": {
+    "electroco": { "type": "FIXED", "fee": "2.50" },
+    "aquaco": { "type": "PERCENT", "basisPoints": 150, "min": "1.00" },
+    "topupnet": { "type": "TIERED", "tiers": [{ "upTo": "200.00", "fee": "2.00" }], "above": "4.00" }
+  },
+  "agentCommissionPercent": 40,
+  "promotion": null,
+  "limits": {
+    "minPayment": "5.00",
+    "maxPayment": "10000.00",
+    "dailyLimit": { "BASIC": "5000.00", "VERIFIED": "30000.00" }
+  }
+}

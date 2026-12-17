@@ -15,7 +15,6 @@ class PaymentService {
     this.bus = bus;
     this.levelOf = levelOf;
     this.billerTimeoutMs = billerTimeoutMs || 10000;
-    this.billerTimeoutMs = billerTimeoutMs || 10000;
     this.clock = clock || (() => new Date());
     this.idGenerator = idGenerator || (() => crypto.randomUUID());
   }
@@ -83,7 +82,7 @@ class PaymentService {
     } catch (err) {
       result = { status: 'UNKNOWN' };
     }
-    if (!result || result.status !== 'SUCCESS') {
+    if (!result || !Number.isSafeInteger(result.amountCents)) {
       throw new WalletError('BILLER_UNAVAILABLE', 'The bill could not be fetched from the biller now', { billerCode });
     }
     const quote = this.fees.calculate({ billerCode, amount: formatCents(result.amountCents), at: this.clock() });
@@ -145,16 +144,20 @@ class PaymentService {
   }
 
   async _fail(payment, result, source) {
-    if (payment.state === 'FAILED' || payment.state === 'REFUNDED') {
+    if (payment.state === 'REFUNDED') {
       return;
     }
     const reason = result.reason || 'BILLER_REFUSED';
-    const changed = await this._move(payment.id, payment.state, 'FAILED', `biller refused (${source}): ${reason}`, { reason });
-    if (!changed) {
-      return;
+    if (payment.state !== 'FAILED') {
+      const changed = await this._move(payment.id, payment.state, 'FAILED', `biller refused (${source}): ${reason}`, { reason });
+      if (!changed) {
+        return;
+      }
     }
     await this.wallet.release({ walletId: payment.walletId, paymentId: payment.id, reason });
-    await this._move(payment.id, 'FAILED', 'REFUNDED', 'hold released');
+    if (!(await this._move(payment.id, 'FAILED', 'REFUNDED', 'hold released'))) {
+      return;
+    }
     await this.bus.publish({
       type: 'PaymentFailed',
       data: {
@@ -169,18 +172,22 @@ class PaymentService {
   }
 
   async _complete(payment, source) {
-    if (payment.state === 'COMPLETED' || payment.state === 'REFUNDED' || payment.state === 'FAILED') {
+    if (payment.state === 'REFUNDED' || payment.state === 'FAILED') {
       return;
     }
-    const changed = await this._move(payment.id, payment.state, 'COMPLETED', `biller confirmed (${source})`);
-    if (changed) {
-      await this.wallet.capture({
+    const changed = payment.state !== 'COMPLETED'
+      && await this._move(payment.id, payment.state, 'COMPLETED', `biller confirmed (${source})`);
+    if (changed || payment.state === 'COMPLETED') {
+      const captured = await this.wallet.capture({
         walletId: payment.walletId,
         paymentId: payment.id,
         feeAmount: payment.fee,
         commissionAmount: payment.commission,
         agentWalletId: payment.agentWalletId || undefined
       });
+      if (!changed && captured.alreadyProcessed) {
+        return;
+      }
       await this.bus.publish({
         type: 'PaymentCompleted',
         data: {

@@ -27,4 +27,10 @@ function createPort({ service, store }) {
   };
 }
 
-module.exports = { createPort };
+// Used by the worker and the callback route (PAYMENT_PORT=./payment/port)
+function create() {
+  const { getRuntime } = require('./runtime');
+  return createPort(getRuntime());
+}
+
+module.exports = { create, createPort };

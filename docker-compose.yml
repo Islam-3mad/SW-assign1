@@ -15,7 +15,7 @@ x-integration-env: &integration-env
   BILLER_TOPUPNET_URL: http://topupnet:9003
   BILLER_TOPUPNET_CALLBACK_TOKEN: dev-callback-token
   # Until the payment module exists these point at the logging stand-in. Replace with the real modules.
-  PAYMENT_PORT: ./shared/dev-payment-port
+  PAYMENT_PORT: ./payment/port
   CONTACT_LOOKUP: ./shared/dev-payment-port
 
 services:
@@ -75,6 +75,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./db/wallet-schema.sql:/docker-entrypoint-initdb.d/10-wallet.sql
       - ./db/integration-schema.sql:/docker-entrypoint-initdb.d/20-integration.sql
+      - ./db/payment-schema.sql:/docker-entrypoint-initdb.d/30-payment.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s

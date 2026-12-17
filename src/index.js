@@ -29,6 +29,9 @@ async function mountWallet() {
   app.use('/wallet', createWalletRouter({
     walletService, authenticator, cardGateway: new SimulatedCardGateway()
   }));
+  const { createPaymentRouter } = require('./payment-api');
+  const { getRuntime } = require('./payment/runtime');
+  app.use('/payments', createPaymentRouter({ paymentService: getRuntime().service, authenticator }));
 }
 
 // Biller callbacks (TopUpNet). Needs PAYMENT_PORT (module path relative to src/, exporting create()).

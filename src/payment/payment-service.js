@@ -19,7 +19,7 @@ class PaymentService {
     this.idGenerator = idGenerator || (() => crypto.randomUUID());
   }
 
-  async pay({ customerId, billerCode, fields, amount, idempotencyKey }) {
+  async pay({ customerId, agentId, billerCode, fields, amount, idempotencyKey }) {
     const amountCents = toPositiveCents(amount);
     if (typeof idempotencyKey !== 'string' || idempotencyKey.length === 0) {
       throw new WalletError('INVALID_IDEMPOTENCY_KEY', 'idempotencyKey is required');
@@ -35,7 +35,17 @@ class PaymentService {
       throw new WalletError('WALLET_NOT_FOUND', 'Customer has no wallet', { customerId });
     }
 
-    const quote = this.fees.calculate({ billerCode, amount: formatCents(amountCents), at: this.clock() });
+    let agentWalletId = null;
+    if (agentId) {
+      const agentWallet = await this.wallet.getWalletByUserId(agentId);
+      if (!agentWallet) {
+        throw new WalletError('WALLET_NOT_FOUND', 'Agent has no wallet', { agentId });
+      }
+      agentWalletId = agentWallet.id;
+    }
+    const quote = this.fees.calculate({
+      billerCode, amount: formatCents(amountCents), at: this.clock(), hasAgent: Boolean(agentId)
+    });
     const limitReason = await this._checkLimits(customerId, quote.amount);
     const created = await this.store.create({
       id: this.idGenerator(),
@@ -46,7 +56,7 @@ class PaymentService {
       amount: quote.amount,
       fee: quote.fee,
       commission: quote.commission,
-      agentWalletId: null,
+      agentWalletId,
       state: 'INITIATED',
       createdAt: this.clock()
     });

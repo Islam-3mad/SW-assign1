@@ -53,5 +53,9 @@ jobs:
     runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
+      - name: Use Git Bash instead of WSL bash
+        shell: cmd
+        run: echo C:\Program Files\Git\bin>>"%GITHUB_PATH%"
       - name: Deploy full stack (with health check and automatic rollback)
+        shell: bash
         run: bash scripts/deploy.sh

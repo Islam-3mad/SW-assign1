@@ -44,4 +44,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Deploy full stack (with health check and automatic rollback)
-        run: scripts/deploy.sh
+        shell: bash
+        run: bash scripts/deploy.sh

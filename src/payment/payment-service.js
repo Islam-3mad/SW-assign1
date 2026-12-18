@@ -6,8 +6,9 @@ const { toCents, toPositiveCents, formatCents } = require('../wallet/money');
 const { stateOf } = require('./payment-state');
 
 class PaymentService {
-  constructor({ wallet, store, fees, limits, billers, bus, levelOf, billerTimeoutMs, clock, idGenerator }) {
+  constructor({ wallet, store, fees, limits, billers, bus, levelOf, billerTimeoutMs, clock, idGenerator, checkBiller }) {
     this.wallet = wallet;
+    this.checkBiller = checkBiller || (async () => true);
     this.store = store;
     this.fees = fees;
     this.limits = limits;
@@ -30,6 +31,7 @@ class PaymentService {
       return this._view(existing, true);
     }
 
+    if (!await this.checkBiller(billerCode)) throw new WalletError('UNKNOWN_BILLER', 'Biller unavailable');
     const customerWallet = await this.wallet.getWalletByUserId(customerId);
     if (!customerWallet) {
       throw new WalletError('WALLET_NOT_FOUND', 'Customer has no wallet', { customerId });
@@ -86,6 +88,7 @@ class PaymentService {
   }
 
   async inquire({ billerCode, fields }) {
+    if (!await this.checkBiller(billerCode)) throw new WalletError('UNKNOWN_BILLER', 'Biller unavailable');
     let result;
     try {
       result = await this.billers.get(String(billerCode).toLowerCase()).inquire(fields);

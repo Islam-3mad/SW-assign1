@@ -58,6 +58,9 @@ jobs:
       - name: Use Git Bash instead of WSL bash
         shell: cmd
         run: echo C:\Program Files\Git\bin>>"%GITHUB_PATH%"
+      - name: Normalize script line endings
+        shell: bash
+        run: sed -i 's/\r$//' scripts/*.sh
       - name: Deploy full stack (with health check and automatic rollback)
         shell: bash
         run: bash scripts/deploy.sh

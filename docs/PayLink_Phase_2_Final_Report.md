@@ -32,10 +32,10 @@ The application is a layered modular monolith for the financial transaction path
 
 | Component / source | Responsibility |
 |---|---|
-| Accounts, Wallet and Wallet API (src/wallet/, src/wallet-api/) | Registration/token, customer wallet, exact ledger operations, holds, top-ups, balance and history. |
+| Accounts, Wallet and Wallet API (src/accounts/, src/wallet/, src/wallet-api/) | Registration/token, customer wallet, exact ledger operations, holds, top-ups, balance and history. |
 | Biller Catalog and app routes (src/, db/) | Catalog and required input, preliminary administration and support lookup; session/catalog persistence. |
-| Payment Processing (src/payments/) | Inquiry, idempotent creation, limits, state transitions, orchestration and callback result application. |
-| Fees and Commissions (payment fee rules) | Fixed, percentage, tiered and promotion rules; eligible agent credit on completion. |
+| Payment Processing (src/payment/, src/payment-api/) | Inquiry, idempotent creation, limits, state transitions, orchestration and callback result application. |
+| Fees and Commissions (src/payment/fees.js, rules.json) | Fixed, percentage, tiered and promotion rules; eligible agent credit on completion. |
 | Biller Integration (src/billers/, mocks/) | Adapter/Factory, JSON/XML contracts, callback authentication, re-query and timeout handling. |
 | Notifications / Reconciliation (src/notifications/, src/reconciliation/, src/worker.js) | SMS/push delivery and retry, background event handling, settlement difference detection. |
 
@@ -72,8 +72,8 @@ The five primary patterns are Adapter, Factory, Strategy, State and Observer. Th
 |---|---|---|
 | Adapter | Payment service directly parses JSON/XML and callback-specific fields. | src/billers/adapters/: uniform inquire/pay/queryStatus, normalized outcomes. |
 | Factory | A central if/else must change on every new biller. | src/billers/factory.js: builds adapters from configuration and discovered integrations. |
-| Strategy | A large conditional mixes fee types and biller names. | Payment fee rules and strategies: interchangeable fixed, percentage, tiered, promotion calculations. |
-| State | Callers assign arbitrary status strings, then repeat side effects. | Payment state machine and service: explicit permitted transitions and idempotent application of results. |
+| Strategy | A large conditional mixes fee types and biller names. | src/payment/fees.js and rules.json: interchangeable fixed, percentage, tiered, promotion calculations. |
+| State | Callers assign arbitrary status strings, then repeat side effects. | src/payment/payment-state.js and payment-service.js: explicit permitted transitions and idempotent application of results. |
 | Observer | Payment synchronously sends messages and fails if provider is down. | src/notifications/, src/worker.js: listeners react to events; notification retries do not invalidate payment. |
 
 ### AI-assisted pattern review
@@ -109,7 +109,21 @@ The test log explicitly lists all eight hard cases. Unit/domain, HTTP API, adapt
 
 ### TDD evidence and reproduction
 
-Features covered by targeted automated tests include wallet hold/capture/release and insufficient funds, fee rule calculation and agent commission, and payment idempotency/state/refund. Run npm ci, npm run lint, npm run test:coverage. The CI command uses Node's test runner, includes src/** and fails below 70% line coverage. PostgreSQL tests use DATABASE_URL as described in README. For the required three red → green → cleanup histories, identify and link each actual commit sequence from the repository's history; the successful CI run proves test outcomes, not the order in which tests were written. Exact three-stage sequences were not independently verified in this review.
+The main commit history explicitly records separate failing-test-first (red) and implementation (green) commits. The following commit links were checked in repository history; the final CI verifies the resulting suite. Historical execution results for individual red commits were not independently replayed.
+
+| Feature | Red: tests first | Green: implementation |
+|---|---|---|
+| FeeCalculator / Strategy | [9e3c9f7](https://github.com/Islam-3mad/SW-assign1/commit/9e3c9f7) | [f3d6844](https://github.com/Islam-3mad/SW-assign1/commit/f3d6844) |
+| LimitsChecker | [b7a8758](https://github.com/Islam-3mad/SW-assign1/commit/b7a8758) | [4d53284](https://github.com/Islam-3mad/SW-assign1/commit/4d53284) |
+| State machine | [aa78a19](https://github.com/Islam-3mad/SW-assign1/commit/aa78a19) | [139ffd7](https://github.com/Islam-3mad/SW-assign1/commit/139ffd7) |
+| Payment success and idempotency | [26a8510](https://github.com/Islam-3mad/SW-assign1/commit/26a8510) | [0c9ae8d](https://github.com/Islam-3mad/SW-assign1/commit/0c9ae8d) |
+| Refusal and refund | [44c397b](https://github.com/Islam-3mad/SW-assign1/commit/44c397b) | [02615e1](https://github.com/Islam-3mad/SW-assign1/commit/02615e1) |
+| Unknown / callback | [37c6477](https://github.com/Islam-3mad/SW-assign1/commit/37c6477) | [f2615df](https://github.com/Islam-3mad/SW-assign1/commit/f2615df) |
+| Agent commission | [8aa2322](https://github.com/Islam-3mad/SW-assign1/commit/8aa2322) | [792fbb2](https://github.com/Islam-3mad/SW-assign1/commit/792fbb2) |
+
+Subsequent refinement evidence includes [aadc928](https://github.com/Islam-3mad/SW-assign1/commit/aadc928) (fee-to-biller mapping correction), [24edf4b](https://github.com/Islam-3mad/SW-assign1/commit/24edf4b) (payment service/store/port integration) and [6a8b4c5](https://github.com/Islam-3mad/SW-assign1/commit/6a8b4c5) (Strategy/State notes). These are confirmed subsequent changes, not all explicitly labelled cleanup; three distinct pure refactor commits are not verified.
+
+Reproduce: npm ci, npm run lint, npm run test:coverage. The CI command uses Node's test runner, includes src/** and fails below 70% line coverage. PostgreSQL tests use DATABASE_URL as described in README.
 
 ## 6. Architecture decisions and quality analysis
 
@@ -180,7 +194,7 @@ The consolidated [prompt log](prompt-log.md) contains 55 entries at the reviewed
 | API and business scope | Preliminary OpenAPI; complete/verify ≥20 business endpoints, admin fee/limit changes, verification upgrade, account block/velocity, full support and audit coverage. |
 | Financial robustness | Tests cover core invariants; harden daily-limit concurrency, atomic payment-state/capture/event crash consistency and fully verify asynchronous pending recovery paths. |
 | Quality targets | Coverage passed; record the 100 payments/s × 60s benchmark and quantify full audit coverage and cross-biller availability separately. |
-| TDD and pattern history | Link three actual red/green/cleanup sequences and attach original before/after refactoring evidence where recoverable. |
+| TDD and pattern history | Seven actual red/green commit pairs linked above; separate cleanup commits for three features and original before/after refactoring evidence still need confirmation. |
 | Operations | Verify scheduled settlement ingestion and production-grade auth; rollback is configured, not independently drill-tested. |
 | Submission | No tags were visible during review. Create final tag after team approval and CI; phase-1 tag must identify historical snapshot. Submit both phase PDFs and the 8-minute demo to the course page. |
 

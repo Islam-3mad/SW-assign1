@@ -23,7 +23,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
+      - name: Normalize script line endings
+        shell: bash
+        run: sed -i 's/\r$//' scripts/*.sh
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

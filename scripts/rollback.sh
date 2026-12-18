@@ -7,5 +7,4 @@ if ! docker image inspect paylink-app:previous >/dev/null 2>&1; then
 fi
 docker tag paylink-app:previous paylink-app:latest
 docker compose up -d --no-build
-scripts/healthcheck.sh
-echo "Rolled back to the previous image."
+bash scripts/healthcheck.shecho "Rolled back to the previous image."

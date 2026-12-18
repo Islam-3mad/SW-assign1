@@ -69,7 +69,7 @@ function createMockServer(state, routes) {
   });
 }
 
-const listen = (server, port = 0) => new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server.address().port)));
+const listen = (server, port = 0, host = '127.0.0.1') => new Promise((resolve) => server.listen(port, host, () => resolve(server.address().port)));
 const close = (server) => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); });
 
 module.exports = { MockState, createMockServer, settlementCsv, listen, close };

@@ -1,18 +1,73 @@
+x-app: &app
+  build: .
+  image: paylink-app:latest
+
+x-integration-env: &integration-env
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_USER: postgres
+  DB_PASSWORD: postgres
+  DB_NAME: appdb
+  REDIS_URL: redis://redis:6379
+  CALLBACK_BASE_URL: http://app:3000
+  BILLER_ELECTROCO_URL: http://electroco:9001
+  BILLER_AQUACO_URL: http://aquaco:9002
+  BILLER_TOPUPNET_URL: http://topupnet:9003
+  BILLER_TOPUPNET_CALLBACK_TOKEN: dev-callback-token
+  PAYMENT_PORT: ./payment/port
+  CONTACT_LOOKUP: ./accounts/contacts
+  BILLER_ELECTROCO_API_VERSION: "2"
+  BILLER_ELECTROCO_SECRET: demo-secret
+
 services:
   app:
-    build: .
+    <<: *app
     ports:
       - "3000:3000"
     environment:
-      - PORT=3000
-      - DB_HOST=db
-      - DB_PORT=5432
-      - DB_USER=postgres
-      - DB_PASSWORD=postgres
-      - DB_NAME=appdb
+      <<: *integration-env
+      PORT: "3000"
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    <<: *app
+    command: ["node", "src/worker.js"]
+    environment:
+      <<: *integration-env
+      REPORT_DIR: /app/reports
+    volumes:
+      - reports:/app/reports
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  electroco:
+    <<: *app
+    command: ["node", "mocks/run.js", "electroco"]
+    environment:
+      MOCK_ELECTROCO_SECRET: demo-secret
+    ports:
+      - "9001:9001"
+
+  aquaco:
+    <<: *app
+    command: ["node", "mocks/run.js", "aquaco"]
+    ports:
+      - "9002:9002"
+
+  topupnet:
+    <<: *app
+    command: ["node", "mocks/run.js", "topupnet"]
+    environment:
+      MOCK_CALLBACK_TOKEN: dev-callback-token
+    ports:
+      - "9003:9003"
 
   db:
     image: postgres:16-alpine
@@ -25,11 +80,23 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/wallet-schema.sql:/docker-entrypoint-initdb.d/10-wallet.sql
+      - ./db/integration-schema.sql:/docker-entrypoint-initdb.d/20-integration.sql
+      - ./db/payment-schema.sql:/docker-entrypoint-initdb.d/30-payment.sql
+      - ./db/accounts-catalog-schema.sql:/docker-entrypoint-initdb.d/40-accounts.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
 volumes:
   pgdata:
+  reports:

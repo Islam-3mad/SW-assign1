@@ -14,7 +14,6 @@ x-integration-env: &integration-env
   BILLER_AQUACO_URL: http://aquaco:9002
   BILLER_TOPUPNET_URL: http://topupnet:9003
   BILLER_TOPUPNET_CALLBACK_TOKEN: dev-callback-token
-  # Until the payment module exists these point at the logging stand-in. Replace with the real modules.
   PAYMENT_PORT: ./payment/port
   CONTACT_LOOKUP: ./accounts/contacts
   BILLER_ELECTROCO_API_VERSION: "2"
@@ -34,7 +33,6 @@ services:
       redis:
         condition: service_healthy
 
-  # Background worker: event consumers (notifications, reconciliation) and the Unknown-payment re-query.
   worker:
     <<: *app
     command: ["node", "src/worker.js"]
@@ -49,23 +47,27 @@ services:
       redis:
         condition: service_healthy
 
-  # Mock billers (each one can be told to fail on purpose, see docs/integration/README.md)
   electroco:
     <<: *app
     command: ["node", "mocks/run.js", "electroco"]
     environment:
       MOCK_ELECTROCO_SECRET: demo-secret
-    ports: ["9001:9001"]
+    ports:
+      - "9001:9001"
+
   aquaco:
     <<: *app
     command: ["node", "mocks/run.js", "aquaco"]
-    ports: ["9002:9002"]
+    ports:
+      - "9002:9002"
+
   topupnet:
     <<: *app
     command: ["node", "mocks/run.js", "topupnet"]
     environment:
       MOCK_CALLBACK_TOKEN: dev-callback-token
-    ports: ["9003:9003"]
+    ports:
+      - "9003:9003"
 
   db:
     image: postgres:16-alpine
@@ -87,7 +89,6 @@ services:
       timeout: 5s
       retries: 5
 
-  # Message broker (Redis Streams) for the event-driven Notifications and Reconciliation (ADR-0002)
   redis:
     image: redis:7-alpine
     healthcheck:

@@ -24,5 +24,5 @@ if (!builders[name]) {
   console.error('usage: node mocks/run.js electroco|aquaco|topupnet [port]');
   process.exit(2);
 }
-listen(builders[name](), Number(portArg || { electroco: 9001, aquaco: 9002, topupnet: 9003 }[name]))
+listen(builders[name](), Number(portArg || { electroco: 9001, aquaco: 9002, topupnet: 9003 }[name]), '0.0.0.0')
   .then((port) => console.log(`${name} mock listening on ${port} (mode=${mode})`));
